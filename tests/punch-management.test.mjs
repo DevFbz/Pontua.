@@ -20,3 +20,16 @@ test('edição sincroniza a marcação e a foto, e exclusão remove dados remoto
   assert.match(app, /cloudStore\.deletePunches\(\[punch\]\)/);
   assert.match(app, /deletePunchPhotos\(\[punch\.photoId\]\)/);
 });
+
+test('histórico separa o saldo diário do saldo acumulado no mês', () => {
+  assert.match(app, /Saldo do mês/);
+  assert.match(app, /Saldo do dia/);
+  assert.match(app, /formatDuration\(day\.balanceMinutes\)/);
+});
+
+test('histórico mostra acumulado positivo geral e cadastro aceita datas anteriores', () => {
+  assert.match(app, /Saldo positivo acumulado/);
+  assert.match(app, /calculateBalance\(allRecordedDays\.map/);
+  assert.match(app, /data-edit-day=/);
+  assert.match(app, /parseLocalDateTime\(date,time\)/);
+});

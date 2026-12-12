@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateDay, calculateBalance, formatDuration, createPunch, estimateDeparture } from '../src/domain.mjs';
+import { calculateDay, calculateBalance, calculateCurrentBalance, formatDuration, createPunch, estimateDeparture } from '../src/domain.mjs';
 
 test('inclui uma hora de intervalo na previsão desde a entrada', () => {
   assert.equal(estimateDeparture([{ kind: 'clock_in', at: '2026-10-18T08:00:00.000Z' }], 480), '2026-10-18T17:00:00.000Z');
@@ -61,6 +61,15 @@ test('ignora par invertido sem produzir duração negativa', () => {
 
 test('calcula saldo acumulado em minutos', () => {
   assert.equal(calculateBalance([{ balanceMinutes: 60 }, { balanceMinutes: -30 }]), 30);
+});
+
+test('saldo atual parte do saldo de abertura e soma somente os dias posteriores', () => {
+  assert.equal(calculateCurrentBalance([
+    { date: '2026-12-08', balanceMinutes: 200 },
+    { date: '2026-12-09', balanceMinutes: -180 },
+    { date: '2026-12-10', balanceMinutes: -79 },
+    { date: '2026-12-11', balanceMinutes: -110 },
+  ], 364, '2026-12-08'), -5);
 });
 
 test('formata duração positiva e negativa', () => {

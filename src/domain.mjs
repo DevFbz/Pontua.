@@ -51,6 +51,10 @@ export function calculateBalance(days) {
   return days.reduce((sum, day) => sum + (Number(day.balanceMinutes) || 0), 0);
 }
 
+export function calculateCurrentBalance(days, openingBalanceMinutes = 0, openingDate = '') {
+  return Number(openingBalanceMinutes || 0) + calculateBalance(days.filter(day => !openingDate || day.date > openingDate));
+}
+
 export function estimateDeparture(punches, targetMinutes = 480) {
   const sorted = [...punches].sort((a, b) => new Date(a.at) - new Date(b.at));
   let workStart = null;

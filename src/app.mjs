@@ -1,4 +1,4 @@
-import { PUNCH_LABELS, calculateDay, calculateBalance, estimateDeparture, createPunch, parseLocalDateTime, formatClock, formatDuration } from './domain.mjs';
+import { PUNCH_LABELS, calculateDay, calculateBalance, calculateCurrentBalance, estimateDeparture, createPunch, parseLocalDateTime, formatClock, formatDuration } from './domain.mjs';
 import { icon } from './icons.mjs';
 import { prepareReceiptPhoto, putPunchPhoto, getPunchPhoto, deletePunchPhotos, clearPunchPhotos } from './photo-storage.mjs';
 import { createCloudStore } from './cloud-store.mjs';
@@ -7,7 +7,7 @@ import { LEGACY_STATE_KEY, stateKeyForUser } from './state-cache.mjs';
 import { getHolidayForDate, getHolidaysForMonth } from './holidays.mjs';
 
 const KEY = LEGACY_STATE_KEY;
-const DEFAULTS = { punches: [], targetMinutes: 480, name: '', adjustments: [] };
+const DEFAULTS = { punches: [], targetMinutes: 480, name: '', adjustments: [], openingBalanceMinutes: 0, openingBalanceDate: '' };
 const icons = { clock_in: 'login', break_start: 'pause', break_end: 'play', clock_out: 'logout' };
 let state = loadState();
 let viewedMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
@@ -28,7 +28,8 @@ function saveState() { localStorage.setItem(stateStorageKey, JSON.stringify(stat
 async function saveCloudSettings() {
   if (!cloudStore) return;
   try {
-    await cloudStore.saveSettings(state);
+    const adjustments=[...(Array.isArray(state.adjustments)?state.adjustments:[]).filter(item=>item?.type!=='opening_balance'),{type:'opening_balance',minutes:Number(state.openingBalanceMinutes)||0,date:state.openingBalanceDate||''}];
+    await cloudStore.saveSettings({...state,adjustments});
     if (pendingSettingsKey) localStorage.removeItem(pendingSettingsKey);
   } catch (error) {
     if (pendingSettingsKey) localStorage.setItem(pendingSettingsKey, '1');
@@ -113,13 +114,13 @@ function renderHistory() {
   const allRecordedDays=[...new Set(state.punches.map(p=>dateKey(p.at)).filter(key=>key<=todayKey()))];
   for(let year=2020;year<=new Date().getFullYear();year++)for(const key of getHolidaysForMonth(year,0).keys())if(key<=todayKey()&&!allRecordedDays.includes(key))allRecordedDays.push(key);
   for(let year=2020;year<=new Date().getFullYear();year++)for(let month=1;month<12;month++)for(const key of getHolidaysForMonth(year,month).keys())if(key<=todayKey()&&!allRecordedDays.includes(key))allRecordedDays.push(key);
-  const accumulatedBalance=calculateBalance(allRecordedDays.map(key=>dayData(key)));
-  document.querySelector('#history-summary').innerHTML=`<div class="history-stat"><span>Dias contabilizados</span><b>${dayRows.length}</b></div><div class="history-stat"><span>Horas registradas</span><b>${minsToClock(worked)}</b></div><div class="history-stat"><span>Saldo do mês</span><b style="color:${balance<0?'#b75046':'#334c3e'}">${formatDuration(balance)}</b></div><div class="history-stat"><span>Saldo positivo acumulado</span><b style="color:#334c3e">${formatDuration(Math.max(0,accumulatedBalance))}</b></div>`;
+  const accumulatedBalance=calculateCurrentBalance(allRecordedDays.map(key=>({date:key,...dayData(key)})),state.openingBalanceMinutes,state.openingBalanceDate);
+  document.querySelector('#history-summary').innerHTML=`<div class="history-stat"><span>Dias contabilizados</span><b>${dayRows.length}</b></div><div class="history-stat"><span>Horas registradas</span><b>${minsToClock(worked)}</b></div><div class="history-stat"><span>Saldo do mês</span><b style="color:${balance<0?'#b75046':'#334c3e'}">${formatDuration(balance)}</b></div><div class="history-stat"><span>Saldo atual</span><b style="color:${accumulatedBalance<0?'#b75046':'#334c43'}">${formatDuration(accumulatedBalance)}</b></div>`;
   const history=document.querySelector('#history-list');
   if(!dayRows.length){history.innerHTML='<div class="history-empty">Nenhum registro neste mês. Quando adicionar marcações, elas aparecem aqui.</div>';return;}
   history.innerHTML=dayRows.map(([key,p])=>{const date=new Date(`${key}T12:00:00`);const day=dayData(key);const chips=p.sort((a,b)=>new Date(a.at)-new Date(b.at)).map(x=>`<span class="history-chip"><span>${esc(PUNCH_LABELS[x.kind])}<b>${formatClock(x.at)}</b></span>${photoAttachment(x)}<button class="history-punch-action" data-edit-punch="${esc(x.id)}">Editar</button><button class="history-punch-action danger" data-delete-punch="${esc(x.id)}">Excluir</button></span>`).join('');const holidayNote=day.holidayName?`<span class="holiday-note">Feriado: ${esc(day.holidayName)}${p.length?'':` · crédito de ${minsToClock(state.targetMinutes)}`}</span>`:'';return `<article class="history-day"><div class="history-day-head"><div class="history-day-title"><b>${localDateLabel(date,{weekday:'short',day:'numeric',month:'short'})}</b><span>${p.length} ${p.length===1?'marcação':'marcações'}${day.open?' · em andamento':''}</span></div><span class="day-total">Trabalhadas <b>${minsToClock(day.workedMinutes)}</b></span></div><div class="history-punches">${holidayNote}<span class="day-total">Saldo do dia <b style="color:${day.balanceMinutes<0?'#b75046':'#334c43'}">${formatDuration(day.balanceMinutes)}</b></span>${chips}</div><div class="history-actions"><button data-edit-day="${key}">+ Adicionar marcação</button><button data-delete-day="${key}">Apagar dia</button></div></article>`}).join('');
 }
-function renderSettings() { document.querySelector('#settings-target').value=minsToClock(state.targetMinutes);document.querySelector('#name-input').value=state.name||''; }
+function renderSettings() { document.querySelector('#settings-target').value=minsToClock(state.targetMinutes);document.querySelector('#name-input').value=state.name||'';document.querySelector('#opening-balance').value=minsToClock(Math.abs(Number(state.openingBalanceMinutes)||0));document.querySelector('#opening-balance-sign').value=Number(state.openingBalanceMinutes)<0?'-':'+';document.querySelector('#opening-balance-date').value=state.openingBalanceDate||''; }
 function render() { renderClock();renderHome();renderHistory();renderSettings(); }
 function navigate(view) { const safe=['inicio','historico','ajustes'].includes(view)?view:'inicio';document.querySelectorAll('.view-section').forEach(s=>s.classList.toggle('active',s.id===`view-${safe}`));document.querySelectorAll('[data-view]').forEach(a=>a.classList.toggle('active',a.dataset.view===safe));if(location.hash!==`#${safe}`)history.replaceState(null,'',`#${safe}`);window.scrollTo(0,0); }
 function modal(title, body, buttons) { const dlg=document.querySelector('#modal');dlg.classList.remove('photo-modal');document.querySelector('#modal-eyebrow').textContent=title;document.querySelector('#modal-content').innerHTML=body+`<div class="modal-actions">${buttons}</div>`;dlg.showModal(); }
@@ -187,7 +188,8 @@ async function activateSession(session) {
     const pending=cached.punches.filter(punch=>!remoteIds.has(punch.id));
     const localSettingsPending=Boolean(localStorage.getItem(pendingSettingsKey));
     const settings=remote.settings&&!localSettingsPending?remote.settings:cached;
-    state={...DEFAULTS,...settings,punches:[...remote.punches]};
+    const opening=Array.isArray(settings.adjustments)?settings.adjustments.find(item=>item?.type==='opening_balance'):null;
+    state={...DEFAULTS,...settings,openingBalanceMinutes:opening?.minutes??settings.openingBalanceMinutes??0,openingBalanceDate:opening?.date??settings.openingBalanceDate??'',punches:[...remote.punches]};
     if(!remote.settings||localSettingsPending)await saveCloudSettings();
     for(const punch of pending){
       const photo=punch.photoId?await getPunchPhoto(punch.photoId):null;
@@ -244,6 +246,7 @@ document.addEventListener('change', async e=>{
     try{await saveCloudSettings();showToast('Meta diária atualizada.');}catch{showToast('Meta salva neste dispositivo; falha ao sincronizar.');}
     render();return;
   }
+  if(input.id==='opening-balance'||input.id==='opening-balance-sign'||input.id==='opening-balance-date')return;
   if(!['receipt-photo-input','edit-photo-input'].includes(input.id))return;
   const file=input.files?.[0];
   if(!file)return;
@@ -292,6 +295,12 @@ document.addEventListener('click', async e=>{
   if(action==='next-month'){viewedMonth.setMonth(viewedMonth.getMonth()+1);renderHistory();return;}
   if(action==='target-down'||action==='target-up'){state.targetMinutes=Math.max(60,Math.min(960,state.targetMinutes+(action==='target-up'?1:-1)));saveState();try{await saveCloudSettings();showToast('Meta diária atualizada.');}catch{showToast('Meta salva neste dispositivo; falha ao sincronizar.');}render();return;}
   if(action==='save-name'){state.name=document.querySelector('#name-input').value.trim();saveState();try{await saveCloudSettings();showToast('Preferência salva.');}catch{showToast('Nome salvo neste dispositivo; falha ao sincronizar.');}render();return;}
+  if(action==='save-opening-balance'){
+    const match=/^(\d{2}):(\d{2})$/.exec(document.querySelector('#opening-balance').value);const date=document.querySelector('#opening-balance-date').value;const sign=document.querySelector('#opening-balance-sign').value;
+    if(!match||Number(match[2])>59||!date){showToast('Informe um saldo e uma data válidos.');return;}
+    const minutes=Number(match[1])*60+Number(match[2]);state.openingBalanceMinutes=sign==='-'?-minutes:minutes;state.openingBalanceDate=date;saveState();
+    try{await saveCloudSettings();showToast('Saldo de abertura salvo.');}catch{showToast('Saldo salvo neste dispositivo; falha ao sincronizar.');}render();return;
+  }
   if(action==='signout'){await supabaseClient.auth.signOut();return;}
   if(action==='save-manual'){
     if(savingPunch)return;

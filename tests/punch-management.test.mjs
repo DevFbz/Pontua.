@@ -28,7 +28,7 @@ test('histórico separa o saldo diário do saldo acumulado no mês', () => {
 });
 
 test('histórico mostra saldo atual incluindo saldo de abertura configurável', () => {
-  assert.match(app, /Saldo atual/);
+  assert.match(app, /Saldo geral acumulado/);
   assert.match(app, /calculateCurrentBalance\(allRecordedDays\.map/);
   assert.match(app, /save-opening-balance/);
   assert.match(app, /data-edit-day=/);
